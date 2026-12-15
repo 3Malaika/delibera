@@ -1,0 +1,148 @@
+name: Build apps (APK + Windows)
+
+on:
+  push:
+    tags: ['v*']            # git tag v0.2.0 && git push --tags  -> build + release
+  workflow_dispatch:         # lancement manuel depuis l'onglet Actions
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write            # nécessaire pour publier la release
+
+concurrency:
+  group: build-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '20'
+  APP_NAME: Delibera         # nom de la solution Windows : windows/<APP_NAME>.sln
+  API_URL: ${{ vars.API_URL }}   # optionnel : variable de dépôt, lue par l'app au build
+
+jobs:
+  # ---------------------------------------------------------------- Android
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Prepare release keystore (optional)
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Collect APK
+        id: pack
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/*.apk "dist/${APP_NAME}-${VERSION}-android.apk"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Windows
+  windows:
+    name: Windows package
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: microsoft/setup-msbuild@v2
+      - uses: nuget/setup-nuget@v2
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Prepare signing certificate (optional)
+        if: env.CERT_B64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_B64))
+          "WIN_PFX_PATH=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build Windows app (react-native-windows)
+        shell: pwsh
+        run: |
+          $props = 'UapAppxPackageBuildMode=SideloadOnly,AppxBundle=Never'
+          if ($env:WIN_PFX_PATH) {
+            $props += ",AppxPackageSigningEnabled=true,PackageCertificateKeyFile=$($env:WIN_PFX_PATH),PackageCertificatePassword=$($env:CERT_PASSWORD)"
+          }
+          npx react-native run-windows --release --arch x64 --no-launch --no-deploy --no-packager --logging --msbuildprops "$props"
+
+      - name: Collect package
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '/', '-'
+          $pkgDir = Get-ChildItem -Path windows -Recurse -Directory -Filter AppPackages |
+                    Select-Object -First 1
+          if (-not $pkgDir) { throw 'Aucun dossier AppPackages trouvé : le packaging a échoué.' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "$($pkgDir.FullName)\*" -DestinationPath "dist\$($env:APP_NAME)-$version-windows-x64.zip" -Force
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Release
+  release:
+    name: Publish GitHub Release
+    needs: [android, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

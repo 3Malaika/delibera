@@ -1,0 +1,61 @@
+spring:
+  application:
+    name: delibera-api
+  profiles:
+    default: dev
+  datasource:
+    url: jdbc:h2:file:./data/delibera;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        format_sql: false
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: false
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+  servlet:
+    multipart:
+      max-file-size: 15MB
+      max-request-size: 16MB
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: non_null
+
+server:
+  address: ${DELIBERA_SERVER_ADDRESS:127.0.0.1}
+  port: 4000
+  error:
+    include-message: always
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: alpha
+
+delibera:
+  jwt:
+    secret: ${DELIBERA_JWT_SECRET:change-me-in-production-delibera-configuration-module-secret-key-2026}
+    ttl-hours: 8
+  demo:
+    enabled: ${DELIBERA_DEMO:true}
+    password: ${DELIBERA_DEMO_PASSWORD:Delibera@2026}
+    mfa-code: ${DELIBERA_DEMO_MFA_CODE:246810}
+  cors:
+    allowed-origin-patterns: ${DELIBERA_CORS_ORIGINS:*}
+
+logging:
+  level:
+    cm.sji.delibera: INFO

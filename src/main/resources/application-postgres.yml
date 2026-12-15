@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/delibera}
+    driver-class-name: org.postgresql.Driver
+    username: ${DATABASE_USER:delibera}
+    password: ${DATABASE_PASSWORD:delibera}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  h2:
+    console:
+      enabled: false
+
+server:
+  address: ${DELIBERA_SERVER_ADDRESS:0.0.0.0}
+
+delibera:
+  demo:
+    enabled: ${DELIBERA_DEMO:false}
